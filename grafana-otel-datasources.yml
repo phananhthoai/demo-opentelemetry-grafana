@@ -1,0 +1,48 @@
+# Lưu ý: Grafana thay ${VAR} trong file provisioning bằng biến môi trường -> biến của Grafana phải viết $${...}
+# Copy vào /mnt/shared/grafana/datasources/otel.yml (mount thành /etc/grafana/provisioning/datasources)
+apiVersion: 1
+datasources:
+  - name: Tempo
+    uid: tempo
+    type: tempo
+    access: proxy
+    url: http://tempo:3200
+    editable: true
+    jsonData:
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: "-5m"
+        spanEndTimeShift: "5m"
+        customQuery: true
+        query: '{service_name=~".+"} | trace_id="$${__trace.traceId}"'
+      nodeGraph: { enabled: true }
+      # Service Graph + bảng RED (rate/error/duration) đọc metric Tempo ghi sang Prometheus
+      serviceMap:
+        datasourceUid: PBFA97CFB590B2093   # uid datasource Prometheus có sẵn
+      tracesToMetrics:
+        datasourceUid: PBFA97CFB590B2093
+        spanStartTimeShift: "-5m"
+        spanEndTimeShift: "5m"
+        tags:
+          - { key: service.name, value: service }
+        queries:
+          - name: Request rate
+            query: 'sum(rate(traces_spanmetrics_calls_total{$$__tags}[5m]))'
+          - name: p95 latency
+            query: 'histogram_quantile(0.95, sum by (le) (rate(traces_spanmetrics_latency_bucket{$$__tags}[5m])))'
+      search: { hide: false }
+
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    editable: true
+    jsonData:
+      derivedFields:
+        - name: TraceID
+          matcherType: label          # trace_id là structured metadata (OTLP log)
+          matcherRegex: trace_id
+          datasourceUid: tempo
+          url: '$${__value.raw}'
+          urlDisplayLabel: Xem trace

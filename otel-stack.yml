@@ -1,0 +1,64 @@
+# Stack "otel": Tempo (trace) + Loki (log) + Alloy (nhận OTLP thay Collector, đọc log docker thay promtail)
+#   docker stack deploy -c otel-stack.yml otel
+version: "3.8"
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "20m", max-file: "3" }
+
+services:
+  tempo:
+    image: grafana/tempo:2.10.11
+    user: "0"
+    command: ["-config.file=/etc/tempo.yaml"]
+    configs: [{ source: tempo_v2, target: /etc/tempo.yaml }]
+    volumes: [tempo_data:/var/tempo]
+    networks: [otel_net]
+    logging: *logging
+    deploy:
+      resources: { limits: { memory: 768M } }
+
+  loki:
+    image: grafana/loki:3.7.11
+    user: "0"
+    command: ["-config.file=/etc/loki/loki.yaml"]
+    configs: [{ source: loki_v1, target: /etc/loki/loki.yaml }]
+    volumes: [loki_data:/loki]
+    networks: [otel_net]
+    logging: *logging
+    deploy:
+      resources: { limits: { memory: 512M } }
+
+  # Giống DaemonSet: mode global -> mỗi node 1 bản
+  alloy:
+    image: grafana/alloy:v1.23.0
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    configs: [{ source: alloy_v5, target: /etc/alloy/config.alloy }]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - alloy_data:/var/lib/alloy/data
+    networks: [otel_net]
+    logging: *logging
+    deploy:
+      mode: global
+      resources: { limits: { memory: 256M } }
+
+configs:
+  tempo_v2: { file: ./tempo.yaml }
+  loki_v1:  { file: ./loki.yaml }
+  alloy_v5: { file: ./config.alloy }
+
+volumes:
+  tempo_data:
+  loki_data:
+  alloy_data:
+
+networks:
+  otel_net:
+    name: otel_net
+    driver: overlay
+    attachable: true
